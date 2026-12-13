@@ -3,6 +3,8 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/LICENSE
+!/tailnet.cjs
 !/MODELS.md
 !/Start.cmd
 !/launch.cjs

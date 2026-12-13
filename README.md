@@ -1,4 +1,4 @@
-# Paseo 团队协作
+# Paseo Research Team · 团队协作
 
 在 Windows 上用一个面板组织 Codex、Claude Code 和 Antigravity。选一条旧对话当主管，给它配一到四名成员。你在面板说一次任务，主管可以分工、收回报告、要求原成员补做，再给出结论。
 
@@ -10,11 +10,11 @@
 
 1. 使用 Windows x64，安装 [Node.js](https://nodejs.org/) 24 LTS，保留 npm 和添加到 PATH 的选项。安装后重新打开终端。无需管理员身份运行工作台。
 2. 在电脑上安装并登录至少一种 CLI。可选 [Codex](https://developers.openai.com/codex/cli/)、[Claude Code](https://code.claude.com/docs/zh-CN/overview) 和 [Antigravity](https://antigravity.google/)。请用各自的订阅账号完成登录。只有网页账号、没有相应命令行程序时，插件无法代为调用。
-3. 在 GitHub 点 **Code**，复制 HTTPS 地址，或者下载 ZIP 并完整解压。使用 Git 时在 PowerShell 运行以下命令，把尖括号和其中内容替换为实际地址。
+3. 在 GitHub 点 **Code → Download ZIP** 并完整解压，或在 PowerShell 运行以下命令。
 
 ```powershell
-git clone <仓库的HTTPS地址> paseo-research-team
-cd paseo-research-team
+git clone https://github.com/Sphil1a/paseo-research-team.git
+Set-Location paseo-research-team
 .\Start.cmd
 ```
 
@@ -100,15 +100,25 @@ Copy-Item -LiteralPath .\skills\paseo-team-lead\SKILL.md -Destination $dest
 
 ## 另一台电脑怎么用
 
-如果想让两台电脑控制同一批 Agent，只在主机启动一次服务。另一台电脑用浏览器打开转发后的地址，不用再启动一份。Telnet 不能操作 Paseo 的网页和 WebSocket 会话。
+**可选，默认关闭。** 只在主机运行工作台。另一台电脑或手机连接同一 Tailscale 个人账号，用浏览器收藏主机输出的地址。远程可以操作完整的工作台，包括会话、终端和文件。请只在你信任的设备上使用。
 
-两台机器先连入自己的 [Tailscale 私网](https://tailscale.com/docs/how-to/quickstart)。以下方法需要主机已有允许你登录和端口转发的 [SSH 服务](https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse)。先核对主机指纹和访问范围。在另一台电脑运行以下命令，将最后的用户名和主机名换成自己的。
+1. 主机和访问设备安装并登录 [Tailscale](https://tailscale.com/docs/how-to/quickstart)，启用 MagicDNS。主机使用 Windows 默认安装位置，两个设备都要能通过私网策略互访。带标签的节点没有个人登录身份，不适用。
+2. 等当前任务完成，在主机仓库目录运行 `node launch.cjs --stop`。执行 `tailscale serve status` 检查已有映射。如果 17674 已在使用，请先解决冲突，不要覆盖已有服务。确保本机 TCP 37674 空闲并留给此程序。
+3. 在主机 PowerShell 设置一次私网 HTTP 转发。
 
 ```powershell
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17673:127.0.0.1:17673 用户名@主机的Tailscale名称
+tailscale serve --bg --http=17674 http://127.0.0.1:37674
+tailscale serve status
 ```
 
-保留窗口，用浏览器访问 `http://127.0.0.1:17673/`。如果另一台电脑本地端口冲突，只改第一个 17673 和浏览器地址。结束后在 SSH 窗口按 Ctrl+C。不要将 Paseo 改为监听所有网卡，也不要用公网隧道转发。远程页面具备实际操作能力，请只让受信任的个人设备访问。[SSH 本地转发说明](https://man.openbsd.org/ssh#L)
+4. 在 `settings.local.json` 中增加 `"tailnet": true`，保留已有路径等字段。若还没有此文件，创建它并写入 `{"tailnet":true}`。双击 **Start.cmd**，等到显示私网地址和“团队协作已就绪”。
+5. 在另一台设备打开输出的完整地址，格式如 `http://主机名.私网名.ts.net:17674/`。保留 `http://` 和端口，用全域名，别替换成 IP。第一次看到插件确认时，核对主机和 **协作 · Research Team** 后再允许。打开原工作区即可接着操作。
+
+浏览器可能标注 HTTP 为“不安全”。此方案依赖 Tailscale 私网加密，没有 HTTPS 证书，不经过公网入口。请让浏览器直接访问该私网域名，避免经过第三方 HTTP 代理。语音、剪贴板等需要浏览器安全上下文的功能可能受限。
+
+**访问边界**　Paseo 和身份检查服务只监听本机回环地址。远程入口使用 [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) 提供的登录身份，只接受与主机相同账号及匹配的浏览器来源。同账号下获准互访的设备都有完整操作权限。主机本地进程仍可直连 Paseo。不要启用 Funnel、开放局域网端口或把转发改成直连 Paseo。
+
+**重启与关闭**　[后台转发规则](https://tailscale.com/docs/reference/tailscale-cli/serve)会保留。主机重启后等 Tailscale 上线，再启动工作台。私网检查失败时仍可在本机使用，修复后停止并重新启动。暂停远程访问请执行 `tailscale serve --http=17674 off`。长期不用时也请移除 `tailnet` 配置并重启工作台，避免其他程序复用转发端口。
 
 ## 停止、更新和排错
 
@@ -118,3 +128,9 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17673:127.0.0.1:17673 用户名@
 - 插件只在本机回环地址运行，中继关闭。新配置默认关闭语音下载和额外的 Paseo 编排工具。启动时会清除常用 API 密钥环境变量，但无法控制 CLI 自身保存的计费方式。请确认账号、订阅和额度。
 - 工作目录由成员共享，指令和结果可能跨服务传递。插件没有独立文件沙箱。工作台会保存历史，团队记录以明文保存在数据目录的 research-team 下。不要上传该目录、日志、授权文件或未公开研究资料。
 - 发布前在仓库运行 `npm test`。测试只检查离线路由和权限逻辑，不会调用模型。仓库不携带 CLI、登录信息、运行目录或实验记录。
+
+## 许可与上游
+
+本仓库的原创插件、启动器、技能和文档采用 [Apache License 2.0](LICENSE)。这是独立社区插件，与 Paseo 官方无隶属关系。
+
+安装时通过 npm 获取 [Paseo](https://github.com/getpaseo/paseo) 0.21.1。Paseo 版权归 Mohamed Boudra 等权利人所有，见[上游许可](https://github.com/getpaseo/paseo/blob/v0.21.1/LICENSE)。各第三方组件保留各自的许可。AI 客户端和订阅需自行准备。

@@ -157,6 +157,8 @@ async function main() {
     throw Error("端口范围 1024–65535。");
   const listen = "127.0.0.1:" + port,
     url = "http://" + listen + "/";
+  if (opt.tailnet === true && port === 37674)
+    throw Error("37674 留给私网入口，请另选工作台端口。");
   const env = process.env;
   for (const key of Object.keys(env))
     if (
@@ -325,6 +327,15 @@ async function main() {
   save(cfg, data);
   if (opt.desktop === true) save(desktop, { enabled: true, only: "confirmed" });
   else if (fs.existsSync(desktop)) save(desktop, { enabled: false });
+  let remote;
+  if (opt.tailnet === true) {
+    try {
+      remote = require("./tailnet.cjs").target();
+      env.PASEO_HOSTNAMES = remote.dns;
+    } catch (err) {
+      console.error("私网入口未启动，本机仍可用。", err.message);
+    }
+  }
   console.log("正在启动", url, "。结束前请先等各组完成，再按 Ctrl+C。");
   const child = cp.spawn(node, [cli, "daemon", "run"], {
     cwd: home,
@@ -333,12 +344,13 @@ async function main() {
     windowsHide: true,
   });
   let exited = false,
-    tail = "";
+    tail = "", gate;
   child.stderr.on("data", (d) => {
     tail = (tail + d).slice(-800);
   });
   child.once("exit", (code) => {
     exited = true;
+    gate?.close();
     if (code) {
       console.error("服务结束", code, tail);
       process.exitCode = 1;
@@ -354,6 +366,14 @@ async function main() {
     try {
       const c = await connect();
       await c.close();
+      if (remote && !exited) {
+        try {
+          gate = await require("./tailnet.cjs").start(port, remote);
+          if (exited) gate.close();
+        } catch (err) {
+          console.error("私网入口未启动，本机仍可用。", err.message);
+        }
+      }
       console.log("团队协作已就绪", url, "。请保留此窗口。");
       browser(url);
       return;

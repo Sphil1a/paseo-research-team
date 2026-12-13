@@ -7,6 +7,51 @@ process.env.PASEO_HOME = fs.mkdtempSync(
   path.join(require("os").tmpdir(), "paseo-team-test-"),
 );
 const sandbox = process.env.PASEO_HOME;
+const { allowed, gateway } = require("./tailnet.cjs");
+test("tailnet: exact owner, host, origin and WebSocket endpoint", () => {
+  const host = "example.ts.net:17674", owner = "test@example.org";
+  const req = (patch, ws = false, url = ws ? "/ws" : "/", method = "GET") =>
+    allowed({ url, method, headers: { host, "tailscale-user-login": owner,
+      upgrade: "websocket", origin: "http://" + host, ...patch } }, host, owner, ws);
+  assert.ok(req({}, true));
+  assert.ok(req({ origin: undefined }));
+  for (const patch of [{ host: "external.invalid" }, { origin: "null" },
+    { origin: "http://external.invalid" }, { "sec-fetch-site": "cross-site" },
+    { "tailscale-user-login": "other" }, { "tailscale-user-login": undefined }]) {
+    assert.ok(!req(patch));
+    assert.ok(!req(patch, true));
+  }
+  assert.ok(!req({ origin: undefined }, true));
+  assert.ok(!req({ origin: undefined }, false, "/", "POST"));
+  assert.ok(!req({}, true, "/elsewhere"));
+  assert.ok(!req({}, false, "//example.org"));
+});
+test("tailnet: rejects anonymous clients and strips identity before forwarding", async (t) => {
+  const http = require("node:http");
+  const listen = (s) => new Promise((done) => s.listen(0, "127.0.0.1", done));
+  const backend = http.createServer((req, res) => res.end(JSON.stringify(req.headers)));
+  await listen(backend);
+  t.after(() => backend.close());
+  const host = "example.ts.net:17674", owner = "test@example.org";
+  const gate = gateway(backend.address().port, host, owner);
+  await listen(gate.server);
+  t.after(() => gate.close());
+  const get = (headers) => new Promise((resolve, reject) => {
+    http.get({ host: "127.0.0.1", port: gate.server.address().port, headers: { host, ...headers } },
+      (response) => {
+        let data = "";
+        response.on("data", (chunk) => data += chunk);
+        response.on("end", () => resolve([response.statusCode, data]));
+      }).on("error", reject);
+  });
+  assert.equal((await get({}))[0], 403);
+  const [code, json] = await get({ "tailscale-user-login": owner, origin: "http://" + host });
+  assert.equal(code, 200);
+  const h = JSON.parse(json);
+  assert.equal(h["tailscale-user-login"], undefined);
+  assert.equal(h.host, host);
+  assert.equal(h.origin, "http://" + host);
+});
 after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
 const build = require("esbuild").buildSync({
   entryPoints: [path.resolve(__dirname, "plugin/server/engine.ts")],
