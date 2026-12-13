@@ -4,6 +4,12 @@
 !/.gitattributes
 !/README.md
 !/GUIDE.md
+!/screenshots/
+/screenshots/*
+!/screenshots/orchestrator-setup.png
+!/screenshots/orchestrator-review.png
+!/screenshots/swarm-setup.png
+!/screenshots/swarm-review.png
 !/LICENSE
 !/tailnet.cjs
 !/MODELS.md
