@@ -40,3 +40,9 @@ node_modules/
 !/screenshots/swarm-effort.jpg
 !/screenshots/gemini-hydrogen-low.jpg
 !/screenshots/gemini-dispatch.jpg
+!/screenshots/gemini-pair.png
+!/screenshots/gemini-waiting.png
+!/screenshots/gemini-receipt.png
+!/screenshots/gemini-revision.png
+!/screenshots/gemini-verdict.png
+!/screenshots/gemini-dispatch-result.png
