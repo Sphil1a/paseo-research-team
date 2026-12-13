@@ -1,0 +1,23 @@
+# 发布采用白名单，阻止本机模型目录、登录、日志和实验数据进入 Git。
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/MODELS.md
+!/Start.cmd
+!/launch.cjs
+!/catalog.cjs
+!/team.test.cjs
+!/package.json
+!/package-lock.json
+!/plugin/
+!/skills/
+node_modules/
+**/*.local.*
+**/.env*
+**/*.log
+**/*.sqlite*
+**/*.db*
+**/config.json
+**/auth.json
+**/.DS_Store

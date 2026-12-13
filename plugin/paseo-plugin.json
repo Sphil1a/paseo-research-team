@@ -1,0 +1,5 @@
+{
+  "id": "research-team",
+  "name": "协作 · Research Team",
+  "requirements": { "paseo": ">=0.21.1" }
+}
