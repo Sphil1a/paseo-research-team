@@ -1,62 +1,47 @@
-# 团队协作选模速查
+# 模型与思考强度
 
-本仓库附带的是一份脱敏样例，生成于 2026-12-13 12:29:27 UTC。Paseo 返回的可选目录可能有缓存，不能证明账户有额度或调用成功。优先查看本机最新表和目标工作区面板。
+[返回项目首页](README.md) · [客户端配置](GUIDE.md#客户端配置)
 
-先选通道，再选模型 ID 和同一行列出的强度。可从低强度做提取或试跑，复杂推理、复核再按任务提高。不同提供方的同名强度并不等价。同一 Claude 模型走 Claude Code 或 Antigravity 时，强度和额度可能不同。
+每个角色可以独立选择客户端、模型和思考强度。例如，主管可以用 Codex 审查一项改动，成员 A 用 Claude Code 编写测试，成员 B 用 Antigravity 检查文档。也可以让三个角色使用同一客户端，每人保留一条独立对话。
 
-团队新成员有 `low` 时优先选它，其次用提供方默认或第一项。沿用旧会话时核对原有设置。未列出强度时不要自行添加。旧版仅表示目录标记。表中“团队”指技术上可选，不代表已授权传送材料。
+## 生成当前环境的模型列表
 
-## Codex · `codex`
+模型由各个命令行客户端（CLI）提供。安装版本、登录账号和工作区设置都会影响可选项。插件在组队面板中读取 Paseo 返回的目录，主管还可以参考导出的 Markdown 表格。
 
-以下 8 项来自 CLI 0.172.0。在同一台电脑用桌面端附带的 CLI 0.177.4 另做一次隔离查询，还列出了 `gpt-6.3-astra`，强度为 `low`、`medium`、`high`、`xhigh`、`max`、`ultra`、`persistent`，返回的默认值为 `low`。这只证明该次查询返回了这些选项。若本机面板没有这项，请核对实际使用的 CLI、账号和最新本地表。
+1. 运行 `Start.cmd`，等工作台就绪。保持工作台运行。
+2. 在包含 `Start.cmd` 的目录另开一个 PowerShell 窗口，执行以下命令。
 
-| 模型 ID | 可选范围 | 可选思考强度 | 提供方默认 | 团队初选 |
-| --- | --- | --- | --- | --- |
-| `gpt-6.2-sol` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` · `ultra` | `low` | `low` |
-| `gpt-6.2-astra` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` · `ultra` | `low` | `low` |
-| `gpt-6.1-terra` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` · `ultra` | `low` | `low` |
-| `gpt-6.1-sol` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` · `ultra` | `low` | `low` |
-| `gpt-6-astra` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` · `ultra` | `low` | `low` |
-| `gpt-6-sol` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` · `ultra` | `low` | `low` |
-| `gpt-6-luna` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` | `low` | `low` |
-| `gpt-5.6-luna` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` | `low` | `low` |
+   ```powershell
+   npm run models
+   ```
 
-## Claude Code · `claude`
+3. 打开同一目录新生成的 **MODELS.local.md**。该文件按客户端分组，更新 CLI、更换账号或调整配置后可以重新生成。Git 默认忽略此文件。
 
-| 模型 ID | 可选范围 | 可选思考强度 | 提供方默认 | 团队初选 |
-| --- | --- | --- | --- | --- |
-| `claude-opus-5-5` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` | `medium` | `low` |
-| `claude-opus-5` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-fable-5-2` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` | `medium` | `low` |
-| `claude-fable-5-1` | 单聊、团队 · 旧版 | `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-fable-5` | 单聊、团队 · 旧版 | `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-opus-4-8[1m]` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-opus-4-8` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-sonnet-5-5` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` | `medium` | `low` |
-| `claude-sonnet-5` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-sonnet-5[1m]` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-opus-4-7[1m]` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-opus-4-7` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `xhigh` · `max` | `high` | `low` |
-| `claude-opus-4-6[1m]` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `max` | `high` | `low` |
-| `claude-opus-4-6` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `max` | `high` | `low` |
-| `claude-sonnet-4-6[1m]` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `max` | `high` | `low` |
-| `claude-sonnet-4-6` | 单聊、团队 · 旧版 | `off` · `low` · `medium` · `high` · `max` | `high` | `low` |
-| `claude-haiku-5-5` | 单聊、团队 | `off` · `low` · `medium` · `high` · `xhigh` · `max` | `medium` | `low` |
-| `claude-haiku-4-5` | 单聊、团队 · 旧版 | 未列出 | 未声明 | 自动 |
+| 客户端 | 表中标识 | 选择时需要注意 |
+| --- | --- | --- |
+| Codex | `codex` | 以启动器实际调用的 Codex CLI 为准。不同安装版本可能返回不同目录 |
+| Claude Code | `claude` | 同一系列的不同版本可能提供不同强度，可先查看未标为旧版的选项 |
+| Antigravity CLI | `antigravity` | 标为“仅单聊”的原生 Orchestrator 可在单聊使用。团队面板的 Orchestrator 是一种分工方式，成员需选择支持团队的模型 |
+| Antigravity 桌面接续 | `agy-desktop` | [单独启用](GUIDE.md#antigravity-桌面历史)后仅可接续已有桌面会话，使用固定模型和强度 |
 
-## Antigravity CLI · `antigravity`
+如果主管无法访问仓库目录，可将需要的几行复制到任务说明，或在获准的工作区提供一份副本。参考指令如下。
 
-| 模型 ID | 可选范围 | 可选思考强度 | 提供方默认 | 团队初选 |
-| --- | --- | --- | --- | --- |
-| `gemini-4-neon` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` | `high` | `low` |
-| `gemini-4-carbon` | 单聊、团队 | `low` · `medium` · `high` | `high` | `low` |
-| `gemini-4-hydrogen` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` | `high` | `low` |
-| `gemini-pro-orchestrator-neon` | 仅单聊 | 未列出 | 未声明 | — |
-| `gemini-pro-orchestrator` | 仅单聊 | 未列出 | 未声明 | — |
-| `gemini-pro-orchestrator-argon` | 仅单聊 | 未列出 | 未声明 | — |
-| `claude-opus-5-5` | 单聊、团队 | `low` · `medium` · `high` | `medium` | `low` |
-| `claude-sonnet-5-5` | 单聊、团队 | `low` · `medium` · `high` | `medium` | `low` |
+> 从表中“单聊、团队”的模型里，为一项统计复核任务推荐主管和两名成员。逐人列出客户端、模型 ID、思考强度和分工。只使用同一行列出的选项。先给出建议，等我确认后再组队。
 
-## Antigravity 桌面接续 · `agy-desktop`
+## 如何读表
 
-这是插件限定的入口，需另行启用并逐条确认。仅接续原桌面会话，可作主管或执行者。固定 `gemini-4-hydrogen`、`low`、默认审批，不开放新建。Antigravity 自带 Orchestrator 保留在单聊中。
+| 列名 | 含义 |
+| --- | --- |
+| 模型 ID | 客户端返回的模型标识。相同名称经不同客户端调用时，可选强度和计费方式可能不同 |
+| 可选范围 | “单聊、团队”可以用于组队。“仅单聊”不会出现在团队模型选择中 |
+| 可选思考强度 | 当前模型提供的独立档位。“未列出”表示客户端没有提供档位列表 |
+| 提供方默认 | 客户端声明的默认值。“未声明”时无法从目录判断实际默认强度 |
+| 团队初选 | 插件为新角色预选的值。有 `low` 时优先选它，否则使用提供方默认值或第一个可选项。沿用旧对话时保持原来的设置 |
+
+## 按任务选强度
+
+- **信息提取、格式整理、流程试跑**　可以从较低档开始，先核对输出是否完整。
+- **独立复算、代码审查**　优先讲清楚输入范围和验收标准。涉及多步推导时，再适当提高执行者的强度。
+- **多份证据互相矛盾**　让主管比较原件、复现关键步骤，并指出尚未解决的分歧。可以给主管单独提高强度。
+
+不同客户端的同名档位没有统一尺度。目录可能有缓存，列出模型也不能保证账号有可用额度。启动失败时先检查该客户端的登录状态和目标工作区中的可选项。
