@@ -1,11 +1,13 @@
 // Offline tests. Use only a fresh temporary folder for state, never a real daemon.
-const { test } = require("node:test");
+const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 process.env.PASEO_HOME = fs.mkdtempSync(
   path.join(require("os").tmpdir(), "paseo-team-test-"),
 );
+const sandbox = process.env.PASEO_HOME;
+after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
 const build = require("esbuild").buildSync({
   entryPoints: [path.resolve(__dirname, "plugin/server/engine.ts")],
   bundle: true,

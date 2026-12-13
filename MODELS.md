@@ -8,6 +8,8 @@
 
 ## Codex · `codex`
 
+以下 8 项来自 CLI 0.172.0。在同一台电脑用桌面端附带的 CLI 0.177.4 另做一次隔离查询，还列出了 `gpt-6.3-astra`，强度为 `low`、`medium`、`high`、`xhigh`、`max`、`ultra`、`persistent`，返回的默认值为 `low`。这只证明该次查询返回了这些选项。若本机面板没有这项，请核对实际使用的 CLI、账号和最新本地表。
+
 | 模型 ID | 可选范围 | 可选思考强度 | 提供方默认 | 团队初选 |
 | --- | --- | --- | --- | --- |
 | `gpt-6.2-sol` | 单聊、团队 | `low` · `medium` · `high` · `xhigh` · `max` · `ultra` | `low` | `low` |
