@@ -38,3 +38,5 @@ node_modules/
 !/screenshots/gemini-review.jpg
 !/screenshots/orchestrator-models.jpg
 !/screenshots/swarm-effort.jpg
+!/screenshots/gemini-hydrogen-low.jpg
+!/screenshots/gemini-dispatch.jpg
