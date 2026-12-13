@@ -70,7 +70,39 @@ function bootstrap() {
   });
   return true;
 }
+// Resolve the currently installed package on every boot. Never keep a versioned
+// WindowsApps path after a desktop upgrade or execute paths from a workspace.
+function desktopCodex() {
+  const shell = path.join(
+    process.env.SystemRoot,
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  const result = cp.spawnSync(
+    shell,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "(Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' } | Select-Object -First 1).InstallLocation",
+    ],
+    { encoding: "utf8", windowsHide: true, timeout: 10000 },
+  );
+  const base = result.stdout?.trim();
+  if (
+    !base ||
+    !path.isAbsolute(base) ||
+    !/^OpenAI\.Codex_[\d.]+_x64__2p2nqsd0c76g0$/i.test(path.basename(base))
+  )
+    throw Error(
+      "找不到 Codex 桌面安装包。请确认安装，或在 settings.local.json 指定 codex.exe 路径。",
+    );
+  return path.join(base, "app", "resources", "codex.exe");
+}
 function command(name, manual) {
+  if (name === "codex" && manual === "desktop") manual = desktopCodex();
   if (manual === false) return null;
   if (manual !== undefined) {
     if (
@@ -344,7 +376,8 @@ async function main() {
     windowsHide: true,
   });
   let exited = false,
-    tail = "", gate;
+    tail = "",
+    gate;
   child.stderr.on("data", (d) => {
     tail = (tail + d).slice(-800);
   });

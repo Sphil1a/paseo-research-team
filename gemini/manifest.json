@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Paseo · Gemini Review",
+  "version": "0.5.0",
+  "description": "仅在点击后配对本机团队，审查指定文字或发起限定任务。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3Cqsq5du6/VDSOEx6z4es0d/q/j1AKPHVBhVORv/zoYKZVmrObpN0FVaZPwfNCNL/lujsuS3GY0i5VQMz0O8lJ2TArTw92AhXfP0kgVl94K5mvwmvou59idldZBuM4y2webcY/pf6sPNnfVyCBxDX6JxEwJ21JMGuBrFZ/rUxDXNHh//7I9YQ0qT45hyOv57dXOmoDe+XUG9FjQdW1B4B3ii/ev+ZzRmOM7fMQaFzSJjLdjrmMVBnr4acQukPscm6iBDMiFRGeMvXdII+fg6qnAyLFWfur2BvhFhDmN8wlk0t7zUDNfypncGJ29v3aU5RTCTYeErVDKKmhHexAwDPwIDAQAB",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_title": "Paseo · Gemini Review"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

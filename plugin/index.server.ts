@@ -1,4 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { review } from "./shared/review";
+import { Review } from "./server/review";
 import { command } from "./shared/team";
 import { native, preview } from "./shared/native";
 import { nativeAction, previewDesktop } from "./server/native";
@@ -19,6 +21,35 @@ import {
 
 export default function contribute(server: PluginServerContext) {
   installDesktop(server);
+  let lease: Review | undefined;
+  server.handle(review, async (input, { paseo }) =>
+    exclusive(input.workspaceId, async () => {
+      if (lease && (lease.stage === "closed" || Date.now() >= lease.expires)) {
+        lease.close();
+        lease = undefined;
+      }
+      if (input.op === "open") {
+        if (lease) throw Error("已有网页审查，请先结束原配对。");
+        const r = load(input.workspaceId).find((x) => x.id === input.runId);
+        if (!r) throw Error("没有该组");
+        const current = new Review(input, paseo, r);
+        lease = current;
+        await current.listen();
+        return current.status();
+      }
+      if (
+        !lease ||
+        input.workspaceId !== lease.req.workspaceId ||
+        input.runId !== lease.req.runId
+      )
+        return {};
+      if (input.op === "cancel" && input.id === lease.id) {
+        lease.close();
+        return {};
+      }
+      return lease.status();
+    }),
+  );
   server.handle(preview, ({ id }) => previewDesktop(id));
   server.handle(native, async (input, { paseo }) => {
     const current = await paseo.workspaces.ref(input.workspaceId).refresh();
@@ -130,5 +161,5 @@ export default function contribute(server: PluginServerContext) {
       }
     });
   });
-  return () => {};
+  return () => lease?.close();
 }

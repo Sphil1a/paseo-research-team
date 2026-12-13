@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { View, Text, Pressable, StyleSheet } from "react-native";
 import { directory, Directory, type Chat } from "./directory";
+import { WebReview } from "./review";
 import { NativeList } from "./native";
 export const drafts = new Map<string, { source: string; text: string }>();
 import { ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
@@ -215,7 +216,12 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
       setBusy(false);
     }
   }
+  const [scanning, setScanning] = useState(false);
+  const [discovery, setDiscovery] = useState("");
+  const latest = useRef<Partial<Record<Provider, number>>>({});
   async function catalog(p: Provider) {
+    const ticket = (latest.current[p] ?? 0) + 1;
+    latest.current[p] = ticket;
     setErrors((old) => ({ ...old, [p]: "" }));
     try {
       const w = api.workspaces.ref(workspaceId);
@@ -223,11 +229,31 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
       const value = await api.providers.listModels(p, {
         cwd: w.directory ?? undefined,
       });
+      if (latest.current[p] !== ticket) return;
       const list = options(value.models ?? []);
       if (value.error || !list.length) throw Error(value.error || "没有模型");
       setModels((old) => ({ ...old, [p]: list }));
     } catch (e) {
-      setErrors((old) => ({ ...old, [p]: String(e) }));
+      if (latest.current[p] === ticket)
+        setErrors((old) => ({ ...old, [p]: String(e) }));
+    }
+  }
+  async function rescan() {
+    setScanning(true);
+    setDiscovery("");
+    try {
+      const w = api.workspaces.ref(workspaceId);
+      await w.refresh();
+      await api.providers.refresh({
+        providers: [...newProviders],
+        cwd: w.directory ?? undefined,
+      });
+      setDiscovery("已请求重新发现模型 · " + new Date().toLocaleTimeString());
+    } catch {
+      setDiscovery("CLI 刷新未完成，显示 Paseo 当前目录。");
+    } finally {
+      await Promise.all(newProviders.map(catalog));
+      setScanning(false);
     }
   }
   useEffect(() => {
@@ -274,10 +300,9 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
     ({ explicitProvider: _explicit, ...m }) => {
       if (m.session) return m;
       const list = models[m.provider] ?? [],
-        model =
-          list.find((x) => x.id === m.model) ||
-          list.find((x) => x.id === preferred[m.provider]) ||
-          list[0];
+        model = m.model
+          ? list.find((x) => x.id === m.model)
+          : list.find((x) => x.id === preferred[m.provider]) || list[0];
       return model && m.model !== model.id ? { ...m, ...choose(model) } : m;
     },
   );
@@ -400,6 +425,12 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
     const list = models[m.provider] ?? [],
       model = list.find((x) => x.id === m.model),
       bad = errors[m.provider];
+    const changed =
+      m.model &&
+      !bad &&
+      models[m.provider] &&
+      (!model ||
+        (model.levels.length ? !model.levels.includes(m.effort) : !!m.effort));
     return (
       <View key={i} style={box}>
         <View style={row}>
@@ -434,10 +465,11 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             expanded === "v" + i,
           )}
           {btn(
-            (model?.label || (bad ? "不可用" : "读取中…")) + " ▾",
+            (model?.label ||
+              (bad ? "不可用" : changed ? "重新选模型" : "读取中…")) + " ▾",
             () => toggle("m" + i),
             expanded === "m" + i,
-            !model,
+            !list.length,
           )}
           {btn(
             m.effort ? "思考强度 · " + m.effort + " ▾" : "思考强度 · 自动",
@@ -446,6 +478,9 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             !model?.levels.length,
           )}
         </View>
+        {!!changed && (
+          <Text style={hint}>原模型或强度已不在目录，请重新选择。</Text>
+        )}
         {bad ? (
           <View style={{ gap: 6 }}>
             <Text style={hint}>{bad}</Text>
@@ -460,7 +495,11 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               btn(
                 vendors[p] + (errors[p] ? " · 不可用" : ""),
                 () => {
-                  patch(i, { ...slot(p), role: m.role, explicitProvider: true });
+                  patch(i, {
+                    ...slot(p),
+                    role: m.role,
+                    explicitProvider: true,
+                  });
                   setExpanded("");
                 },
                 p === m.provider,
@@ -472,7 +511,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
           <View style={row}>
             {list.map((x) =>
               btn(
-                x.label,
+                x.label && x.label !== x.id ? x.label + " · " + x.id : x.id,
                 () => {
                   patch(i, choose(x));
                   setExpanded("");
@@ -534,7 +573,9 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             expanded === "history",
             busy,
           )}
-        {!run && showList && btn("新组队", () => setShowList(false), false, busy)}
+        {!run &&
+          showList &&
+          btn("新组队", () => setShowList(false), false, busy)}
         {!!run &&
           btn(
             "新组队",
@@ -665,9 +706,24 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               ? "主管按需并行派工，成员可定向讨论，回复汇总到主管。"
               : "一位主管和一位执行者。主管审查结果，按需找原执行者返工。"}
           </Text>
+          <View style={row}>
+            {btn(
+              scanning ? "刷新中…" : "刷新 CLI 模型",
+              () => void rescan(),
+              false,
+              busy || scanning,
+            )}
+            <Text style={hint}>
+              {newProviders
+                .map((p) => vendors[p] + " " + (models[p]?.length ?? "…"))
+                .join("  ·  ")}
+            </Text>
+          </View>
+          {!!discovery && <Text style={hint}>{discovery}</Text>}
           {newProviders.every((p) => errors[p]) && (
             <Text style={hint}>
-              未读取到可用模型。请检查 CLI 是否已安装、登录并在 Paseo 中启用，再点「重试」。
+              未读取到可用模型。请检查 CLI 是否已安装、登录并在 Paseo
+              中启用，再点「重试」。
             </Text>
           )}
           {roster}
@@ -718,6 +774,18 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
                 }),
               false,
               busy ||
+                scanning ||
+                selected.some((m, i) => {
+                  if (i ? m.session : leadId) return false;
+                  const x = models[m.provider]?.find((x) => x.id === m.model);
+                  return (
+                    !!errors[m.provider] ||
+                    !x ||
+                    (x.levels.length
+                      ? !x.levels.includes(m.effort)
+                      : !!m.effort)
+                  );
+                }) ||
                 !task.trim() ||
                 (!!leadId && !lead) ||
                 selected.some(
@@ -822,6 +890,12 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               </Text>
             </View>
           </View>
+          <WebReview
+            key={run.id}
+            run={run}
+            theme={theme}
+            refresh={() => void load(run.id)}
+          />
           <Text style={[s.tag, color]}>协作记录 · 最新在前</Text>
           {run.posts
             .slice()

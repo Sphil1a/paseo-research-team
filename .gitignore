@@ -30,3 +30,11 @@ node_modules/
 **/config.json
 **/auth.json
 **/.DS_Store
+!/gemini/
+/gemini/*
+!/gemini/manifest.json
+!/gemini/worker.js
+!/gemini/page.js
+!/screenshots/gemini-review.jpg
+!/screenshots/orchestrator-models.jpg
+!/screenshots/swarm-effort.jpg

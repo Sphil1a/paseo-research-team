@@ -70,6 +70,11 @@ async function section(client, provider) {
 async function updateCatalog(client, outputPath) {
   if (!path.isAbsolute(outputPath)) throw Error("模型表需要绝对路径");
   const ids = Object.keys(providers);
+  try {
+    await client.refreshProvidersSnapshot({ providers: ids });
+  } catch {
+    console.warn("CLI 刷新未完成，将读取 Paseo 当前可用目录。");
+  }
   const sections = await Promise.all(ids.map((id) => section(client, id)));
   const counts = Object.fromEntries(
     ids.map((id, i) => [id, sections[i].count]),
