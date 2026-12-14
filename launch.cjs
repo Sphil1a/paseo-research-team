@@ -8,6 +8,9 @@ const root = __dirname,
   at = (...x) => path.join(root, ...x),
   args = process.argv.slice(2);
 const has = (x) => args.includes(x);
+const uiStop = has("--stop-ui"),
+  stopping = uiStop || has("--stop");
+const { popup, checkSafe, checkTarget } = require("./stop.cjs");
 const read = (f) =>
   JSON.parse(fs.readFileSync(f, "utf8").replace(/^\uFEFF/, ""));
 const save = (file, data) => {
@@ -41,6 +44,7 @@ function bootstrap() {
       return !fs.existsSync(f) || read(f).version !== v;
     })
   ) {
+    if (stopping) throw Error("缺少工作台依赖，请检查安装目录。");
     console.log("首次安装固定版本的依赖，请保留此窗口…");
     const npm = cp.spawnSync(
       "cmd.exe",
@@ -171,6 +175,7 @@ async function main() {
           "--check",
           "--models",
           "--stop",
+          "--stop-ui",
           "--accept-plugin",
         ].includes(a),
     )
@@ -189,6 +194,8 @@ async function main() {
     throw Error("端口范围 1024–65535。");
   const listen = "127.0.0.1:" + port,
     url = "http://" + listen + "/";
+  const lock = path.join(home, "paseo.pid");
+  if (stopping) checkTarget(home, listen, process.env);
   if (opt.tailnet === true && port === 37674)
     throw Error("37674 留给私网入口，请另选工作台端口。");
   const env = process.env;
@@ -246,33 +253,40 @@ async function main() {
       config.daemon.relay?.enabled !== false
     )
       throw Error("端口已被占用，请在 settings.local.json 另设 port。");
+    const owner = stopping ? read(lock).pid : undefined;
+    if (
+      uiStop &&
+      !popup(
+        "确定停止这台电脑上的 Paseo 吗？\n\n所有工作区和远程页面都会断开。会话历史保留，分支不会合并。\n\n如非本人操作，请选“否”。60 秒后自动取消。",
+        "confirm",
+      )
+    )
+      return;
     const c = await connect();
     try {
       console.log("工作台已运行", url);
-      if (has("--stop")) {
-        const { entries, pageInfo } = await c.fetchAgents({
-          includeBackground: true,
-          page: { limit: 100 },
-        });
-        if (
-          pageInfo.hasMore ||
-          entries.some(
-            ({ agent: a }) =>
-              !["idle", "closed", "error"].includes(a.status) ||
-              a.pendingPermissions?.length,
-          )
-        )
-          throw Error(
-            "仍有执行中或待审核的会话，或列表过长，暂不停止。请先检查工作台。",
-          );
+      if (stopping) {
+        await checkSafe(c, home);
         await c.close();
+        if (!Number.isInteger(owner) || owner <= 0 || read(lock).pid !== owner)
+          throw Error("工作台进程已变化，请重新检查。");
         const stopped = cp.spawnSync(node, [cli, "daemon", "stop"], {
           cwd: home,
           env,
           stdio: "inherit",
           windowsHide: true,
         });
-        if (stopped.status !== 0) throw Error("停止失败，请查看工作台日志。");
+        if (stopped.status !== 0)
+          throw Error("未能确认停止，请查看工作台日志。");
+        for (
+          let i = 0;
+          i < 50 && (fs.existsSync(lock) || (await listening(port)));
+          i++
+        )
+          await pause(200);
+        if (fs.existsSync(lock) || (await listening(port)))
+          throw Error("尚未确认后台退出，请稍后再查看状态。");
+        if (uiStop) popup("Paseo 已停止。可以回到 Codex 查看会话。");
       } else if (has("--models")) {
         const output = at("MODELS.local.md");
         const result = await require("./catalog.cjs").updateCatalog(c, output);
@@ -283,7 +297,10 @@ async function main() {
     }
     return;
   }
-  if (has("--stop")) {
+  if (stopping) {
+    if (fs.existsSync(lock))
+      throw Error("工作台端口未连接，但仍有进程记录。请稍后重试。");
+    if (uiStop) popup("Paseo 当前未运行，无需再次停止。");
     console.log("工作台未运行。");
     return;
   }
@@ -368,7 +385,11 @@ async function main() {
       console.error("私网入口未启动，本机仍可用。", err.message);
     }
   }
-  console.log("正在启动", url, "。结束前请先等各组完成，再按 Ctrl+C。");
+  console.log(
+    "正在启动",
+    url,
+    "。结束时请在团队协作面板点“停止 Paseo”，或双击 Stop.cmd。",
+  );
   const child = cp.spawn(node, [cli, "daemon", "run"], {
     cwd: home,
     env,
@@ -421,5 +442,10 @@ async function main() {
 }
 main().catch((e) => {
   console.error(e.message);
+  if (uiStop) {
+    try {
+      popup("未能确认停止 Paseo。\n\n" + e.message, "error");
+    } catch {}
+  }
   process.exitCode = 1;
 });

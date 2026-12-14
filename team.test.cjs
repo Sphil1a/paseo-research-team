@@ -8,16 +8,182 @@ process.env.PASEO_HOME = fs.mkdtempSync(
 );
 const sandbox = process.env.PASEO_HOME;
 const { allowed, gateway } = require("./tailnet.cjs");
+const { popup, checkSafe, checkTarget } = require("./stop.cjs");
+test("stop: only a successful dialog and explicit Yes can approve", () => {
+  for (const answer of ["6", "7", "-1"]) {
+    assert.equal(
+      popup("confirm", "confirm", (_exe, args) => {
+        assert.match(
+          args.at(-1),
+          /RESEARCH_PROMPT,60,'Paseo Research Team',4404/,
+        );
+        return { status: 0, stdout: answer + "\r\n" };
+      }),
+      answer === "6",
+    );
+  }
+  for (const failure of [
+    { status: 6 },
+    { status: 1, stdout: "6" },
+    { status: 0, stdout: "" },
+    { status: null, error: Error("timeout") },
+  ]) {
+    assert.throws(() => popup("confirm", "confirm", () => failure), /无法打开/);
+  }
+});
+test("stop: a chat starting or appearing during the queue scan blocks shutdown", async () => {
+  for (const agent of [
+    { id: "fixture", status: "running" },
+    { id: "new", status: "idle" },
+  ]) {
+    let scanned = false;
+    const client = stopFixture({
+      fetchAgents: async () => ({
+        entries: [
+          { agent: scanned ? agent : { id: "fixture", status: "idle" } },
+        ],
+        pageInfo: { hasMore: false },
+      }),
+      listAgentQueue: async () => {
+        scanned = true;
+        return { items: [] };
+      },
+    });
+    await assert.rejects(
+      checkSafe(client, path.join(sandbox, "stop-empty")),
+      /会话/,
+    );
+  }
+});
+function stopFixture(changes = {}) {
+  return {
+    fetchAgents: async () => ({
+      entries: [{ agent: { id: "fixture", status: "idle" } }],
+      pageInfo: { hasMore: false },
+    }),
+    listAgentQueue: async () => ({ items: [] }),
+    invokePluginRpc: async (id, method, input) => {
+      assert.equal(id, "research-team");
+      assert.equal(method, "team.stop-check");
+      assert.deepEqual(input, {});
+      return { paired: false };
+    },
+    ...changes,
+  };
+}
+test("stop: only the originating installation can be stopped", () => {
+  const env = {
+    RESEARCH_STOP_HOME: sandbox,
+    RESEARCH_STOP_LISTEN: "127.0.0.1:17001",
+  };
+  checkTarget(sandbox, "127.0.0.1:17001", env);
+  assert.throws(() => checkTarget(sandbox, "127.0.0.1:17002", env));
+  assert.throws(() => checkTarget("different", "127.0.0.1:17001", env));
+});
+test("stop: a running team blocks shutdown even between two turns", async () => {
+  const home = path.join(sandbox, "shutdown"),
+    dir = path.join(home, "research-team"),
+    file = path.join(dir, "a".repeat(64) + ".json");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const status of ["进行中", "创建中", "未知"]) {
+    fs.writeFileSync(file, JSON.stringify([{ status }]));
+    await assert.rejects(checkSafe(stopFixture(), home), /团队/);
+  }
+  fs.writeFileSync(
+    file,
+    JSON.stringify([{ status: "已收齐" }, { status: "已暂停" }]),
+  );
+  await checkSafe(stopFixture(), home);
+  await assert.rejects(
+    checkSafe(
+      stopFixture({
+        listAgentQueue: async () => {
+          fs.writeFileSync(file, JSON.stringify([{ status: "进行中" }]));
+          return { items: [] };
+        },
+      }),
+      home,
+    ),
+    /团队/,
+  );
+});
+test("stop: check background, active, pending, queued, paired and later pages", async () => {
+  const home = path.join(sandbox, "stop-empty");
+  for (const patch of [
+    { status: "running" },
+    { pendingPermissions: [{}] },
+    { nextTurnPending: true },
+    { waitingOn: 1 },
+    { activeTurn: {} },
+    { backgroundWork: { runningCount: 1 } },
+  ]) {
+    const c = stopFixture({
+      fetchAgents: async ({ page, includeBackground }) => {
+        assert.equal(includeBackground, true);
+        return page.cursor
+          ? {
+              entries: [{ agent: { status: "idle", ...patch } }],
+              pageInfo: { hasMore: false },
+            }
+          : { entries: [], pageInfo: { hasMore: true, nextCursor: "page2" } };
+      },
+    });
+    await assert.rejects(checkSafe(c, home), /会话/);
+  }
+  await assert.rejects(
+    checkSafe(
+      stopFixture({ listAgentQueue: async () => ({ items: [{}] }) }),
+      home,
+    ),
+    /排队/,
+  );
+  await assert.rejects(
+    checkSafe(
+      stopFixture({ invokePluginRpc: async () => ({ paired: true }) }),
+      home,
+    ),
+    /配对/,
+  );
+  await assert.rejects(
+    checkSafe(
+      stopFixture({
+        fetchAgents: async () => ({ entries: [], pageInfo: { hasMore: true } }),
+      }),
+      home,
+    ),
+    /核对/,
+  );
+});
 test("tailnet: exact owner, host, origin and WebSocket endpoint", () => {
-  const host = "example.ts.net:17674", owner = "test@example.org";
+  const host = "example.ts.net:17674",
+    owner = "test@example.org";
   const req = (patch, ws = false, url = ws ? "/ws" : "/", method = "GET") =>
-    allowed({ url, method, headers: { host, "tailscale-user-login": owner,
-      upgrade: "websocket", origin: "http://" + host, ...patch } }, host, owner, ws);
+    allowed(
+      {
+        url,
+        method,
+        headers: {
+          host,
+          "tailscale-user-login": owner,
+          upgrade: "websocket",
+          origin: "http://" + host,
+          ...patch,
+        },
+      },
+      host,
+      owner,
+      ws,
+    );
   assert.ok(req({}, true));
   assert.ok(req({ origin: undefined }));
-  for (const patch of [{ host: "external.invalid" }, { origin: "null" },
-    { origin: "http://external.invalid" }, { "sec-fetch-site": "cross-site" },
-    { "tailscale-user-login": "other" }, { "tailscale-user-login": undefined }]) {
+  for (const patch of [
+    { host: "external.invalid" },
+    { origin: "null" },
+    { origin: "http://external.invalid" },
+    { "sec-fetch-site": "cross-site" },
+    { "tailscale-user-login": "other" },
+    { "tailscale-user-login": undefined },
+  ]) {
     assert.ok(!req(patch));
     assert.ok(!req(patch, true));
   }
@@ -29,23 +195,38 @@ test("tailnet: exact owner, host, origin and WebSocket endpoint", () => {
 test("tailnet: rejects anonymous clients and strips identity before forwarding", async (t) => {
   const http = require("node:http");
   const listen = (s) => new Promise((done) => s.listen(0, "127.0.0.1", done));
-  const backend = http.createServer((req, res) => res.end(JSON.stringify(req.headers)));
+  const backend = http.createServer((req, res) =>
+    res.end(JSON.stringify(req.headers)),
+  );
   await listen(backend);
   t.after(() => backend.close());
-  const host = "example.ts.net:17674", owner = "test@example.org";
+  const host = "example.ts.net:17674",
+    owner = "test@example.org";
   const gate = gateway(backend.address().port, host, owner);
   await listen(gate.server);
   t.after(() => gate.close());
-  const get = (headers) => new Promise((resolve, reject) => {
-    http.get({ host: "127.0.0.1", port: gate.server.address().port, headers: { host, ...headers } },
-      (response) => {
-        let data = "";
-        response.on("data", (chunk) => data += chunk);
-        response.on("end", () => resolve([response.statusCode, data]));
-      }).on("error", reject);
-  });
+  const get = (headers) =>
+    new Promise((resolve, reject) => {
+      http
+        .get(
+          {
+            host: "127.0.0.1",
+            port: gate.server.address().port,
+            headers: { host, ...headers },
+          },
+          (response) => {
+            let data = "";
+            response.on("data", (chunk) => (data += chunk));
+            response.on("end", () => resolve([response.statusCode, data]));
+          },
+        )
+        .on("error", reject);
+    });
   assert.equal((await get({}))[0], 403);
-  const [code, json] = await get({ "tailscale-user-login": owner, origin: "http://" + host });
+  const [code, json] = await get({
+    "tailscale-user-login": owner,
+    origin: "http://" + host,
+  });
   assert.equal(code, 200);
   const h = JSON.parse(json);
   assert.equal(h["tailscale-user-login"], undefined);
@@ -54,7 +235,11 @@ test("tailnet: rejects anonymous clients and strips identity before forwarding",
 });
 after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
 const build = require("esbuild").buildSync({
-  entryPoints: [path.resolve(__dirname, "plugin/server/engine.ts")],
+  stdin: {
+    resolveDir: __dirname,
+    contents:
+      'export * from "./plugin/server/engine";export * from "./plugin/server/relay";',
+  },
   bundle: true,
   platform: "node",
   format: "cjs",
@@ -65,6 +250,10 @@ fs.writeFileSync(code, build.outputFiles[0].contents);
 const {
   pause,
   pump,
+  inspect,
+  finish,
+  isolate,
+  snapshot,
   load,
   parse,
   receive,
@@ -75,6 +264,8 @@ const {
 } = require(code);
 const row = () => ({
   id: "abc",
+  task: "合成任务",
+  created: Date.now(),
   workspaceId: "test",
   status: "进行中",
   ids: ["lead", "a", "b"],
@@ -117,31 +308,36 @@ test("scope, stale IDs, duplicate targets and self messages", () => {
   r.mode = "Orchestrator";
   assert.equal(parse(r, 1, "aa00cc11", "[aa00cc11>B] peer").size, 0);
 });
-test("partial results wait for siblings and a busy member gets the next message", async () => {
-  let r = start();
+test("reports reach a busy lead in order without waiting for siblings", async () => {
+  const r = start();
   await pump(api, [r], r);
-  assert.equal(r.used, 3);
   message(r, 1, "correction");
   await pump(api, [r], r);
   assert.equal(r.used, 3);
   receive(r, 1, "first");
   await pump(api, [r], r);
-  assert.equal(r.used, 4);
+  assert.equal(r.used, 5);
+  assert(r.waiting[0] && r.waiting[1] && r.waiting[2]);
   receive(r, 2, "second");
   await pump(api, [r], r);
-  assert(!r.waiting[0]);
   receive(r, 1, "third");
   await pump(api, [r], r);
-  assert(r.waiting[0]);
-  assert.equal(r.used, 5);
-  assert.equal(load("test")[0].used, 5);
+  assert.equal(r.inbox[0].length, 2);
+  receive(r, 0, "checking");
+  await pump(api, [r], r);
+  assert.equal(load("test")[0].used, 6);
+  assert.equal(r.inbox[0].length, 0);
+  assert.equal(r.posts.filter((x) => x.delivery === "已提交").length, 2);
+  receive(r, 0, "final");
+  await pump(api, [r], r);
+  assert.equal(r.status, "已收齐");
   assert.deepEqual(load("unrelated"), []);
 });
 test("budget, manual pause and wrong workspace block sends", async () => {
   let r = start();
-  r.limit = 2;
+  r.limit = 1;
   await pump(api, [r], r);
-  assert.equal(r.status, "已暂停");
+  assert.equal(r.status, "预算已用完");
   assert.equal(r.used, 1);
   r = start();
   pause(r, "pause");
@@ -151,7 +347,8 @@ test("budget, manual pause and wrong workspace block sends", async () => {
   r = start();
   r.workspaceId = "other";
   await pump(api, [r], r);
-  assert.equal(r.status, "已暂停");
+  assert.equal(r.status, "待处理");
+  assert.equal(Object.keys(r.isolated).length, 3);
 });
 test("first answer cannot silently bypass delegation", () => {
   let r = row();
@@ -213,7 +410,10 @@ test("existing workers retain their ID and reject a change in access or workspac
     message(r, 1, "synthetic");
     await pump(reuse, [r], r);
     assert.equal(sent, Object.keys(change).length ? 0 : 1);
-    if (!sent) assert.equal(r.status, "已暂停");
+    if (!sent) {
+      assert.equal(r.status, "待处理");
+      assert(r.isolated[1]);
+    }
   }
 });
 test("a team cannot bind the same session twice or create a desktop chat", async () => {
@@ -290,6 +490,333 @@ test("reuse requires the same workspace and unchanged safe session settings", as
     { model: "orchestrator" },
   ])
     await assert.rejects(check(bad));
+});
+
+// All simulated events below use the real persistence, routing and turn verification.
+function lab(count = 4) {
+  let r = row();
+  r.limit = 24;
+  r.workspaceId = "test";
+  if (count === 4) {
+    r.ids.push("c");
+    r.members.push({ ...r.members[1] });
+    r.inbox.push([]);
+  }
+  if (count === 2) {
+    r.mode = "Orchestrator";
+    r.ids.pop();
+    r.members.pop();
+    r.inbox.pop();
+  }
+  const sent = [],
+    history = {},
+    agents = {};
+  for (const id of r.ids)
+    agents[id] = {
+      workspaceId: r.workspaceId,
+      status: "running",
+      provider: "codex",
+      currentModeId: "auto",
+    };
+  const client = {
+    agents: {
+      ref(id) {
+        return {
+          id,
+          workspaceId: r.workspaceId,
+          metadata: { "research-team.run": r.id },
+          refresh: async () => ({ agent: agents[id] }),
+          timeline: { refetch: async () => ({ entries: history[id] || [] }) },
+          send: async (text, options) => {
+            assert.equal(options.activeTurnBehavior, "queue");
+            assert(!text.includes(options.messageId));
+            assert.doesNotMatch(text, /\[Team |\[[0-9a-f]{8}>/);
+            sent.push({ id, text });
+            history[id] = [
+              {
+                turnId: "now",
+                seqEnd: 1,
+                item: {
+                  type: "user_message",
+                  text,
+                  clientMessageId: options.messageId,
+                },
+              },
+            ];
+          },
+        };
+      },
+    },
+  };
+  const drive = () => pump(client, [r], r);
+  const reply = async (i, text, outcome = "completed") => {
+    const id = r.ids[i];
+    history[id].push({
+      turnId: "now",
+      item: { type: "assistant_message", text },
+    });
+    assert(await finish(client, r, i, "now", outcome));
+    await drive();
+  };
+  return {
+    get r() {
+      return r;
+    },
+    drive,
+    reply,
+    client,
+    agents,
+    sent,
+    history,
+    reload() {
+      r = load("test")[0];
+    },
+  };
+}
+
+test("natural addresses, quoted examples, fences, stale tokens and O/W topology", () => {
+  const r = row(),
+    k = crypto.randomUUID();
+  const input =
+    "请看 @A 样例\n> @A 我是引文\n    @B 示例\n~~~\n@A 代码\n~~~\n[abcd1234>A] 旧格式\n＠a，核实均值\n@B：查证原件\n@A 重复\n@D 缺席";
+  assert.deepEqual(
+    [...parse(r, 0, k, input)],
+    [
+      [1, "核实均值"],
+      [2, "查证原件"],
+    ],
+  );
+  assert.deepEqual([...parse(r, 1, k, input)], [[2, "查证原件"]]);
+  r.mode = "Orchestrator";
+  assert.equal(parse(r, 1, k, input).size, 0);
+});
+test("night replay: C blocks before A cancels, B keeps running, C resumes immediately", async () => {
+  const t = lab();
+  receive(t.r, 0, "@A 取样\n@B 复算\n@C 核验");
+  await t.drive();
+  await t.reply(3, "需要决定：冻结表未确定，请主管选择");
+  assert(t.r.waiting[0] && t.r.waiting[1] && t.r.waiting[2]);
+  assert(t.sent.at(-1).text.includes("冻结表"));
+  const lead = t.r.waiting[0];
+  await t.reply(1, "", "canceled");
+  assert.equal(t.r.waiting[0], lead);
+  assert(t.r.isolated[1] && t.r.waiting[2]);
+  t.reload();
+  await t.reply(0, "@C 采用预先批准的规则三");
+  assert(t.r.waiting[3] && t.r.waiting[2]);
+  assert(t.sent.some((s) => s.id === "lead" && s.text.includes("已取消")));
+  assert(!t.r.decision[3]);
+  await t.reply(2, "B 的证据");
+  await t.reply(3, "C 的证据");
+  await t.reply(0, "已知晓 A 取消");
+  assert.match(t.sent.at(-1).text, /B 的证据[\s\S]*C 的证据/);
+  await t.reply(0, "综合结论");
+  assert.equal(t.r.status, "待处理");
+  assert.equal(t.r.posts.find((p) => p.from === "C").delivery, "已回复");
+  assert.equal(t.sent.filter((x) => x.id === "a").length, 1);
+  message(t.r, 1, "仅检查现有成果");
+  await t.drive();
+  await t.reply(1, "原件已核实");
+  await t.reply(0, "验收完毕");
+  assert.equal(t.r.status, "已收齐");
+  assert.equal(t.sent.filter((x) => x.id === "a").length, 2);
+});
+test("O: an interrupted worker is isolated and the lead gets a decision turn", async () => {
+  const t = lab(2);
+  receive(t.r, 0, "@A 实验");
+  await t.drive();
+  await t.reply(1, "未完成", "failed");
+  assert(t.r.waiting[0]);
+  assert.match(t.sent.at(-1).text, /执行失败/);
+  await t.reply(0, "请核查原会话");
+  assert.equal(t.r.status, "待处理");
+  assert.equal(t.sent.length, 2);
+  assert.throws(() => message(t.r, -1, "群发"));
+});
+test("supervisor cancellation preserves subsequent worker reports until explicit recovery", async () => {
+  const t = lab();
+  receive(t.r, 0, "@A 一\n@B 二\n@C 三");
+  await t.drive();
+  await t.reply(1, "first");
+  await t.reply(0, "", "canceled");
+  await t.reply(2, "second");
+  await t.reply(3, "third");
+  assert.equal(t.r.inbox[0].length, 2);
+  assert.equal(t.r.status, "待处理");
+  assert.equal(t.sent.filter((x) => x.id === "lead").length, 1);
+  t.reload();
+  message(t.r, 0, "复查合并");
+  await t.drive();
+  assert.match(t.sent.at(-1).text, /second[\s\S]*third[\s\S]*复查合并/);
+});
+test("private chats and intermediary text cannot dispatch, duplicate callbacks are ignored", async () => {
+  const t = lab(2);
+  receive(t.r, 0, "@A 初算");
+  await t.drive();
+  const id = t.r.waiting[1],
+    h = t.history.a;
+  assert(!snapshot([t.r]).body.includes(id));
+  h.unshift({
+    turnId: "old",
+    item: {
+      type: "user_message",
+      text: h[0].item.text,
+      clientMessageId: "other",
+    },
+  });
+  assert.equal(await finish(t.client, t.r, 1, "old", "canceled"), false);
+  assert.equal(t.r.waiting[1], id);
+  await t.reply(1, "报告");
+  assert.equal(await finish(t.client, t.r, 1, "now", "completed"), false);
+  t.history.lead.push({
+    turnId: "now",
+    item: { type: "assistant_message", text: "@A 不该派发" },
+  });
+  await t.reply(0, "审阅完毕");
+  assert.equal(t.sent.length, 2);
+  assert.equal(t.r.status, "已收齐");
+});
+test("same-turn extra user input and attachments do not leak into the team", async () => {
+  const t = lab(2);
+  receive(t.r, 0, "@A 初算");
+  await t.drive();
+  t.history.a.push({
+    turnId: "now",
+    item: { type: "user_message", text: "private" },
+  });
+  await t.reply(1, "private answer");
+  assert(t.r.isolated[1]);
+  assert(!JSON.stringify(t.sent).includes("private"));
+});
+test("one rejected send and one changed mode do not pause the successful member", async () => {
+  const t = lab();
+  t.agents.a.currentModeId = "full-access";
+  const old = t.client.agents.ref;
+  t.client.agents.ref = (id) =>
+    id === "b"
+      ? {
+          ...old(id),
+          send: async () => {
+            throw Error("do not expose private detail");
+          },
+        }
+      : old(id);
+  receive(t.r, 0, "@A 一\n@B 二\n@C 三");
+  await t.drive();
+  assert(
+    t.r.waiting[3] && t.r.waiting[0] && t.r.isolated[1] && t.r.isolated[2],
+  );
+  assert.doesNotMatch(JSON.stringify(t.r), /private detail/);
+  await t.reply(3, "保留结果");
+  await t.reply(0, "核对异常");
+  assert(t.sent.at(-1).text.includes("保留结果"));
+});
+test("virtual 90 minute Swarm survives reload, approval, silence and staged work", async () => {
+  const t = lab();
+  receive(t.r, 0, "@A 主计算\n@B 核查\n@C 取样");
+  await t.drive();
+  const base = t.r.activity[1].started;
+  const at = async (i, min) => {
+    await inspect(t.client, t.r, i, base + min * 60000);
+    await t.drive();
+  };
+  t.agents.b.pendingPermissions = [{}];
+  await at(2, 1);
+  await at(2, 2);
+  assert.equal(
+    t.sent.filter((s) => s.id === "lead" && s.text.includes("等待审批")).length,
+    1,
+  );
+  assert.equal(t.r.posts.find((p) => p.to === "B").delivery, "已送达");
+  assert(t.r.waiting[2]);
+  await t.reply(0, "审批留给用户处理");
+  t.agents.b.pendingPermissions = [];
+  await at(1, 2);
+  await at(1, 12);
+  await at(1, 13);
+  assert.equal(t.sent.filter((s) => s.text.includes("十分钟")).length, 1);
+  await t.reply(0, "等待计算，不重复执行");
+  await t.reply(3, "阶段进展：完成小样本检查，拟采用同一口径");
+  assert.equal(t.r.decision[3], "等候续派");
+  await t.reply(0, "@C 按已确认规则继续");
+  await t.reply(3, "C 最终结果");
+  await t.reply(0, "等待 A 和 B");
+  t.reload();
+  for (const min of [28, 31, 39, 46, 52, 59, 62, 68, 75, 82, 88]) {
+    t.history.a.push({
+      turnId: "now",
+      seqEnd: min,
+      item: { type: "tool_call", text: "private trace" },
+    });
+    await at(1, min);
+    if (t.r.waiting[0]) await t.reply(0, "收到进度，请继续");
+  }
+  assert.equal(t.sent.filter((s) => s.text.includes("本轮仍在执行")).length, 2);
+  assert(!JSON.stringify(t.sent).includes("private trace"));
+  assert.equal(t.sent.filter((s) => s.id === "a").length, 1);
+  await t.reply(2, "B 最终结果");
+  await at(1, 90);
+  await t.reply(1, "A 最终结果");
+  await t.reply(0, "B 已复核");
+  await t.reply(0, "三人全部通过");
+  assert.equal(t.r.status, "已收齐");
+  assert.equal(
+    t.r.posts.filter((p) => p.from === "A" && p.delivery === "已回复").length,
+    1,
+  );
+});
+test("late completion wins over a simultaneous idle snapshot after overnight work", async () => {
+  const t = lab(2);
+  receive(t.r, 0, "@A 数据");
+  await t.drive();
+  t.agents.a.status = "idle";
+  await inspect(t.client, t.r, 1, t.r.activity[1].started + 8 * 3600000);
+  assert(t.r.waiting[1]);
+  assert(!t.r.isolated?.[1]);
+  await t.reply(1, "完整报告");
+  assert.match(t.sent.at(-1).text, /完整报告/);
+});
+test("an orphaned turn without completion proof never becomes an accepted report", async () => {
+  const t = lab(2);
+  receive(t.r, 0, "@A 任务");
+  await t.drive();
+  t.agents.a.status = "idle";
+  await inspect(t.client, t.r, 1, t.r.activity[1].started + 60000);
+  await inspect(t.client, t.r, 1, t.r.activity[1].started + 181000);
+  await t.drive();
+  assert(t.r.isolated[1]);
+  assert(t.r.waiting[0]);
+  assert.match(t.sent.at(-1).text, /未收到可验证/);
+  assert.equal(t.r.posts[0].delivery, "待核对");
+});
+test("stopping one queued member leaves others intact, only explicit direct contact can restore", async () => {
+  const t = lab();
+  receive(t.r, 0, "@A 一\n@B 二");
+  await t.drive();
+  message(t.r, 1, "old work");
+  isolate(t.r, 1, "单独停发");
+  await t.drive();
+  assert.equal(t.r.posts.find((x) => x.text === "old work").delivery, "已停止");
+  message(t.r, -1, "广播");
+  await t.drive();
+  assert.equal(t.sent.filter((x) => x.id === "a").length, 1);
+  assert(t.r.isolated[1]);
+  assert.equal(await finish(t.client, t.r, 1, "now", "completed"), false);
+  assert(t.r.waiting[2]);
+});
+test("budget exhaustion keeps late evidence without performing a hidden send", async () => {
+  const t = lab();
+  t.r.limit = 4;
+  receive(t.r, 0, "@A 查证\n@B 复核");
+  await t.drive();
+  await t.reply(1, "证据一");
+  await t.reply(0, "收到");
+  assert(t.r.waiting[2]);
+  await t.reply(2, "证据二");
+  assert.equal(t.r.status, "预算已用完");
+  assert.equal(t.r.used, 4);
+  assert.equal(t.r.posts.find((p) => p.text === "证据二").delivery, "待发送");
+  assert(t.r.inbox[0][0].includes("证据二"));
 });
 
 // Exercise the same web protocol and on-disk engine used by the plugin.
@@ -426,7 +953,7 @@ test("web dispatch and one revision route only the pre-authorized text to the or
     receive(r, i, text.replace("TOKEN", r.waiting[i]));
     await pump(modelApi, data, r);
   };
-  await advance(0, "[TOKEN>A] calculate");
+  await advance(0, "@A calculate");
   await advance(1, "private draft");
   await advance(0, "public summary");
   const review = await send({ op: "poll" });

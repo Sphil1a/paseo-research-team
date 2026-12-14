@@ -218,8 +218,8 @@ export function NativeList({
               {r.title}
             </Text>
             <Text style={muted}>
-              {r.origin} · {new Date(r.updated).toLocaleString()} ·{" "}
-              {r.id.slice(0, 8)} {r.model} {r.effort}
+              {r.origin} · {new Date(r.updated).toLocaleString()} · {r.model}{" "}
+              {r.effort}
             </Text>
             <Text selectable style={muted}>
               {r.cwd || "未识别目录"}

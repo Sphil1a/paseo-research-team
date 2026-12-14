@@ -1,9 +1,11 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { review } from "./shared/review";
 import { Review } from "./server/review";
-import { command } from "./shared/team";
+import { command, requestStop, stopCheck } from "./shared/team";
+import { spawn } from "node:child_process";
+import { dirname, join } from "node:path";
 import { native, preview } from "./shared/native";
-import { nativeAction, previewDesktop } from "./server/native";
+import { host, nativeAction, previewDesktop } from "./server/native";
 import { installDesktop } from "./server/desktop";
 import {
   exclusive,
@@ -14,14 +16,68 @@ import {
   pump,
   start,
   message,
-  receive,
+  isolate,
   checkLead,
   assertFree,
 } from "./server/engine";
 
+import { finish, watcher } from "./server/relay";
+
 export default function contribute(server: PluginServerContext) {
   installDesktop(server);
+  const monitor = watcher();
   let lease: Review | undefined;
+  const paired = () =>
+    !!lease && lease.stage !== "closed" && Date.now() < lease.expires;
+  server.handle(stopCheck, () => ({ paired: paired() }));
+  // A browser may only request the native prompt. It cannot answer it.
+  let prompting = false,
+    retryAt = 0;
+  server.handle(requestStop, async () => {
+    if (paired())
+      return { message: "请先结束 Gemini 网页配对，再停止工作台。" };
+    if (prompting || Date.now() < retryAt)
+      return {
+        message:
+          "已请求确认，请在运行 Paseo 的电脑上查看。若已取消，请稍后重试。",
+      };
+    const { home, config, plugin } = host();
+    const root = dirname(plugin);
+    prompting = true;
+    retryAt = Date.now() + 10000;
+    try {
+      const helper = spawn(
+        join(root, "node_modules", "node-win-x64", "bin", "node.exe"),
+        [join(root, "launch.cjs"), "--stop-ui"],
+        {
+          cwd: root,
+          windowsHide: true,
+          detached: true,
+          stdio: "ignore",
+          env: {
+            ...process.env,
+            RESEARCH_STOP_HOME: home,
+            RESEARCH_STOP_LISTEN: config.listen,
+          },
+        },
+      );
+      helper.once("exit", () => {
+        prompting = false;
+      });
+      await new Promise<void>((ok, fail) => {
+        helper.once("spawn", ok);
+        helper.once("error", fail);
+      });
+      helper.unref();
+      return {
+        message:
+          "请在运行 Paseo 的 Windows 电脑上确认。60 秒内未确认会自动取消，停止后所有工作区都会断开。",
+      };
+    } catch {
+      prompting = false;
+      return { message: "未能打开确认窗口。请在主机上双击 Stop.cmd。" };
+    }
+  });
   server.handle(review, async (input, { paseo }) =>
     exclusive(input.workspaceId, async () => {
       if (lease && (lease.stage === "closed" || Date.now() >= lease.expires)) {
@@ -29,6 +85,7 @@ export default function contribute(server: PluginServerContext) {
         lease = undefined;
       }
       if (input.op === "open") {
+        monitor.track(input.workspaceId, paseo);
         if (lease) throw Error("已有网页审查，请先结束原配对。");
         const r = load(input.workspaceId).find((x) => x.id === input.runId);
         if (!r) throw Error("没有该组");
@@ -60,6 +117,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(command, async (input, { paseo }) => {
     const ws = input.workspaceId;
+    monitor.track(ws, paseo);
     if (input.op === "get") {
       const rows = load(ws);
       const match = input.source
@@ -82,7 +140,7 @@ export default function contribute(server: PluginServerContext) {
           !input.text.trim() ||
           !r ||
           r.status !== "已收齐" ||
-          r.limit - r.used < 3
+          r.limit - r.used < 2 * r.members.length - 1
         )
           return { body: "" };
         for (const id of r.ids) assertFree(rows, id, r.id);
@@ -104,8 +162,24 @@ export default function contribute(server: PluginServerContext) {
       }
       const r = rows.find((r) => r.id === input.runId);
       if (!r) throw Error("工作区内找不到该组");
-      if (input.op === "pause") {
-        pause(r, "已停止接力，已发出的回合仍可在原会话查看。");
+      if (input.op === "detach") {
+        if (
+          r.status !== "进行中" ||
+          !r.waiting[input.to] ||
+          r.activity?.[input.to]?.started !== input.started
+        )
+          throw Error("该回合已经改变，请刷新后核对。");
+        isolate(r, input.to, "已由用户停止转交");
+        await pump(paseo, rows, r);
+      } else if (input.op === "pause") {
+        if (input.interruptedSetup && r.status !== "创建中")
+          throw Error("组队状态已变化，请刷新后核对。");
+        pause(
+          r,
+          input.interruptedSetup
+            ? "已结束未完成的组队。已创建的会话保留，请重新组队。"
+            : "已停止接力，已发出的回合仍可在原会话查看。",
+        );
         persist(rows);
       } else {
         for (const id of r.ids) assertFree(rows, id, r.id);
@@ -122,44 +196,20 @@ export default function contribute(server: PluginServerContext) {
       const rows = load(ws),
         r = rows.find((x) => x.waiting[x.ids.indexOf(e.agent.id)]);
       if (!r) return;
-      const i = r.ids.indexOf(e.agent.id),
-        token = r.waiting[i];
-      if (i < 0 || !token) return;
+      const i = r.ids.indexOf(e.agent.id);
+      monitor.track(ws, paseo);
       try {
-        const h = paseo.agents.ref(e.agent.id);
-        const history = await h.timeline.refetch({
-          direction: "tail",
-          limit: 80,
-          wholeTurns: true,
-        });
-        const items = history.entries
-          .filter((x) => x.turnId === e.turnId)
-          .map((x) => x.item);
-        const input = items.findLast((x) => x.type === "user_message");
-        if (!input?.text.startsWith("[Team " + token + "]")) {
-          console.info(
-            "turn ignored",
-            r.id.slice(0, 6),
-            i,
-            items.map((x) => x.type).join(","),
-          );
-          return;
-        }
-        if (e.outcome.kind !== "completed")
-          throw Error("原会话 " + e.outcome.kind);
-        const text = items
-          .filter((x) => x.type === "assistant_message")
-          .map((x) => x.text)
-          .join("\n")
-          .trim();
-        if (!text) throw Error("未取得本轮正文");
-        receive(r, i, text);
-        await pump(paseo, rows, r);
-      } catch (error) {
-        pause(r, "已停止自动转发，请核对原会话。" + String(error));
-        persist(rows);
+        if (!(await finish(paseo, r, i, e.turnId, e.outcome.kind))) return;
+      } catch {
+        // An unrelated turn may have just ended. No unverified forwarding.
+        console.warn("无法核实本轮来源，保留原消息等待进度检查。");
+        return;
       }
+      await pump(paseo, rows, r);
     });
   });
-  return () => lease?.close();
+  return () => {
+    monitor.close();
+    lease?.close();
+  };
 }

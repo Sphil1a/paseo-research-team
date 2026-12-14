@@ -1,12 +1,13 @@
 {
   "name": "paseo-research-team",
-  "version": "0.5.0",
+  "version": "0.6.1",
   "license": "Apache-2.0",
   "private": true,
   "description": "Paseo 跨 CLI 科研团队协作",
   "scripts": {
     "start": "node launch.cjs",
     "test": "node --test team.test.cjs",
+    "test:long": "node team.long.test.cjs",
     "models": "node launch.cjs --models"
   },
   "dependencies": {

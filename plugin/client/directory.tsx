@@ -227,8 +227,7 @@ export function Directory({
                       : a.status}
                 </Text>
                 <Text style={muted}>
-                  {a.place} · {new Date(a.updated).toLocaleString()} ·{" "}
-                  {a.id.slice(0, 6)}
+                  {a.place} · {new Date(a.updated).toLocaleString()}
                 </Text>
               </View>
               {button(

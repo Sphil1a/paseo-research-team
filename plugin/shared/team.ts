@@ -30,6 +30,16 @@ export type PickModel = z.infer<typeof pick>;
 export type Setup = z.infer<typeof setup>;
 const workspaceId = z.string().min(1).max(180);
 const runId = z.string().uuid();
+export const requestStop = defineRpc({
+  name: "team.request-stop",
+  input: z.object({}).strict(),
+  output: z.object({ message: z.string() }),
+});
+export const stopCheck = defineRpc({
+  name: "team.stop-check",
+  input: z.object({}).strict(),
+  output: z.object({ paired: z.boolean() }),
+});
 export const command = defineRpc({
   name: "team.action",
   input: z.discriminatedUnion("op", [
@@ -47,7 +57,19 @@ export const command = defineRpc({
       runId: runId.optional(),
       source: z.string().max(160).optional(),
     }),
-    z.object({ op: z.literal("pause"), workspaceId, runId }),
+    z.object({
+      op: z.literal("pause"),
+      workspaceId,
+      runId,
+      interruptedSetup: z.literal(true).optional(),
+    }),
+    z.object({
+      op: z.literal("detach"),
+      workspaceId,
+      runId,
+      to: z.number().int().min(0).max(4),
+      started: z.number().int(),
+    }),
     z.object({
       op: z.literal("send"),
       workspaceId,
@@ -58,7 +80,13 @@ export const command = defineRpc({
   ]),
   output: z.object({ body: z.string() }),
 });
-export type Post = { from: string; to: string; text: string; at: number };
+export type Post = {
+  from: string;
+  to: string;
+  text: string;
+  at: number;
+  delivery?: "待发送" | "已提交" | "已送达" | "已回复" | "待核对" | "已停止";
+};
 export type Run = Setup & {
   memberModes?: Record<number, string>;
   leadMode?: string;
@@ -69,6 +97,9 @@ export type Run = Setup & {
   posts: Post[];
   used: number;
   waiting: Record<string, string>;
+  activity?: Record<number, { started: number; label: string }>;
+  isolated?: Record<number, string>;
+  decision?: Record<number, string>;
   created: number;
 };
 export type Snapshot = { runs: { id: string; title: string }[]; run?: Run };

@@ -14,9 +14,12 @@
 !/tailnet.cjs
 !/MODELS.md
 !/Start.cmd
+!/Stop.cmd
+!/stop.cjs
 !/launch.cjs
 !/catalog.cjs
 !/team.test.cjs
+!/team.long.test.cjs
 !/package.json
 !/package-lock.json
 !/plugin/

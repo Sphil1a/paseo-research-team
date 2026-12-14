@@ -12,6 +12,7 @@ import {
 } from "@getpaseo/plugin/client";
 import {
   command,
+  requestStop,
   names,
   options,
   vendors,
@@ -84,7 +85,26 @@ export function Panel(props: Props) {
 function Team({ workspaceId, theme, navigation, params, revision }: Props) {
   const c = theme.colors,
     api = usePaseo(),
-    rpc = useRpc(command);
+    rpc = useRpc(command),
+    askStop = useRpc(requestStop);
+  const [stopInfo, setStopInfo] = useState(""),
+    [requesting, setRequesting] = useState(false);
+  const stopTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => clearTimeout(stopTimer.current), []);
+  async function stopWorkspace() {
+    setRequesting(true);
+    clearTimeout(stopTimer.current);
+    try {
+      setStopInfo((await askStop({})).message);
+    } catch {
+      setStopInfo("无法联系工作台，请在主机上双击 Stop.cmd 查看状态。");
+    } finally {
+      setRequesting(false);
+      stopTimer.current = setTimeout(() => setStopInfo(""), 60000);
+    }
+  }
   const [data, setData] = useState<Snapshot>({ runs: [] }),
     [fresh, setFresh] = useState(false);
   const [mode, setMode] = useState<Setup["mode"]>("Orchestrator");
@@ -200,8 +220,10 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
       setData(state);
       setExpanded("");
       setFresh(false);
-      setMsg("");
-      setTo(0);
+      if (input.op !== "detach") {
+        setMsg("");
+        setTo(0);
+      }
       if (input.op === "start") {
         setTask("");
         setShowList(false);
@@ -591,7 +613,14 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             false,
             busy,
           )}
+        {btn(
+          "停止 Paseo",
+          () => void stopWorkspace(),
+          false,
+          busy || requesting,
+        )}
       </View>
+      {!!stopInfo && <Text style={hint}>{stopInfo}</Text>}
       {showList && (
         <View style={box}>
           <View style={row}>
@@ -666,7 +695,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
           {data.runs.map((x) => (
             <View key={x.id}>
               {btn(
-                x.title + " · " + x.id.slice(0, 4),
+                x.title,
                 () => {
                   void load(x.id);
                   setFresh(false);
@@ -703,7 +732,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
           </View>
           <Text style={hint}>
             {mode === "Swarm"
-              ? "主管按需并行派工，成员可定向讨论，回复汇总到主管。"
+              ? "成员可定向讨论。遇阻和成果分别交给主管，不用等全员结束。"
               : "一位主管和一位执行者。主管审查结果，按需找原执行者返工。"}
           </Text>
           <View style={row}>
@@ -745,7 +774,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
           />
           <View style={row}>
             <Text style={hint}>发送上限</Text>
-            {[6, 12, 24].map((n) =>
+            {[6, 12, 24, 30].map((n) =>
               btn(n + " 次", () => setLimit(n), n === limit),
             )}
           </View>
@@ -755,7 +784,8 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               : "新建 " +
                 (selected.filter((m) => !m.session).length - (leadId ? 1 : 0)) +
                 " 个可见会话，新成员使用各 CLI 默认审批模式。"}
-            全组共用当前目录。旧会话的回答可能引用历史内容。消息跨服务传递并消耗额度，只提交可共享资料。
+            长任务建议选 24 或 30
+            次，阶段汇报也会计次。全组共用当前目录。旧会话的回答可能引用历史内容。消息跨服务传递并消耗额度，只提交可共享资料。
           </Text>
           <View style={row}>
             {btn(
@@ -810,10 +840,22 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
         <>
           <View style={row}>
             <Text style={[s.tag, color]}>
-              {run.mode} · {run.id.slice(0, 4)} · {run.status} · {run.used}/
-              {run.limit}
+              {run.mode} · {run.status} · {run.used}/{run.limit}
             </Text>
             {btn("刷新", () => void load(run.id), false, busy)}
+            {run.status === "创建中" &&
+              btn(
+                "结束未完成的组队",
+                () =>
+                  void submit({
+                    workspaceId,
+                    op: "pause",
+                    runId: run.id,
+                    interruptedSetup: true,
+                  }),
+                false,
+                busy,
+              )}
             {run.status === "进行中" &&
               btn(
                 "暂停接力",
@@ -824,7 +866,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
           </View>
           {run.status === "进行中" && (
             <Text style={hint}>
-              若原会话已结束但仍显示待回复，请先打开原件核对。可暂停接力后补充要求，避免重复执行。
+              成员回复会单独交给主管。主管忙时先排队。仅停止一人的转交不会中断其原会话。
             </Text>
           )}
           <View style={box}>
@@ -839,10 +881,58 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
                 <Text selectable style={[color, { fontSize: 13, flex: 1 }]}>
                   {vendors[m.provider]} · {m.model} {m.effort} {m.role}
                 </Text>
-                <Text style={hint}>{run.waiting[i] ? "待回复" : ""}</Text>
+                <Text style={hint}>
+                  {run.isolated?.[i]
+                    ? "已单独停发"
+                    : run.waiting[i]
+                      ? run.activity?.[i]?.label || "待回复"
+                      : run.decision?.[i] || ""}
+                </Text>
+                {run.waiting[i] &&
+                  run.activity?.[i] &&
+                  btn(
+                    expanded ===
+                      "detach" + run.id + i + ":" + run.activity![i].started
+                      ? "确认停发 " + names[i]
+                      : "单独停发",
+                    () => {
+                      if (
+                        expanded !==
+                        "detach" + run.id + i + ":" + run.activity![i].started
+                      )
+                        return setExpanded(
+                          "detach" +
+                            run.id +
+                            i +
+                            ":" +
+                            run.activity![i].started,
+                        );
+                      void submit({
+                        workspaceId,
+                        runId: run.id,
+                        op: "detach",
+                        to: i,
+                        started: run.activity![i].started,
+                      });
+                    },
+                    expanded ===
+                      "detach" + run.id + i + ":" + run.activity![i].started,
+                    busy,
+                  )}
               </View>
             ))}
           </View>
+          {Object.entries(run.isolated ?? {}).map(([idx, why]) => (
+            <Text style={hint} key={idx}>
+              {names[Number(idx)]} · {why}
+              。核对原会话后，选中该成员并发送新要求即可恢复。不会重发旧任务。
+            </Text>
+          ))}
+          {run.status === "待处理" && (
+            <Text style={hint}>
+              本轮仍有中断或待决事项。请核对主管意见和原件后再继续。
+            </Text>
+          )}
           <View style={{ gap: 8 }}>
             <View style={row}>
               <Text style={hint}>发给</Text>
@@ -865,7 +955,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               {btn(
                 busy
                   ? "发送中…"
-                  : run.status === "已暂停"
+                  : run.status === "已暂停" || run.isolated?.[to]
                     ? "恢复并发送"
                     : "发送",
                 () =>
@@ -903,7 +993,8 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             .map((p, i) => (
               <View style={box} key={p.at + "-" + i}>
                 <Text style={[s.tag, { color: c.foregroundMuted }]}>
-                  {p.from} → {p.to} {new Date(p.at).toLocaleTimeString()}
+                  {p.from} → {p.to} · {new Date(p.at).toLocaleTimeString()}
+                  {p.delivery ? " · " + p.delivery : ""}
                 </Text>
                 <Text
                   selectable

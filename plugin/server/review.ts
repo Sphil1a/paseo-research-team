@@ -54,7 +54,7 @@ export function validateTeam(r: State, req: Request) {
   )
     throw Error("请先等待团队收齐，并核对成员。");
   const needed =
-    (req.kind === "dispatch" ? r.members.length + 1 : 0) + (req.to ? 2 : 0);
+    (req.kind === "dispatch" ? 2 * r.members.length - 1 : 0) + (req.to ? 2 : 0);
   if (r.limit - r.used < needed)
     throw Error("剩余发送次数不足，可改为只读审查。");
 }
@@ -175,7 +175,7 @@ export class Review {
           );
         }
         this.check();
-        if (r.limit - r.used < (start ? r.members.length + 1 : 2))
+        if (r.limit - r.used < (start ? 2 * r.members.length - 1 : 2))
           throw Error("预算不足");
       }
       const note = start

@@ -304,7 +304,7 @@ async function attach(c: DaemonClient, row: NativeRow, workspaceId: string) {
       after.currentModeId,
   };
 }
-function host() {
+export function host() {
   const home = process.env.PASEO_HOME;
   if (!home || !isAbsolute(home)) throw Error("缺少本地主机配置");
   const settings = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
