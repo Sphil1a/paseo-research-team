@@ -71,7 +71,9 @@ export default function contribute(server: PluginServerContext) {
       helper.unref();
       return {
         message:
-          "请在运行 Paseo 的 Windows 电脑上确认。60 秒内未确认会自动取消，停止后所有工作区都会断开。",
+          "已请求主机确认停止 " +
+          config.listen +
+          "。60 秒内未确认会取消。页面可能保留旧记录，请以主机的停止提示为准。",
       };
     } catch {
       prompting = false;

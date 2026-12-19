@@ -257,7 +257,9 @@ async function main() {
     if (
       uiStop &&
       !popup(
-        "确定停止这台电脑上的 Paseo 吗？\n\n所有工作区和远程页面都会断开。会话历史保留，分支不会合并。\n\n如非本人操作，请选“否”。60 秒后自动取消。",
+        "确定停止 Paseo（" +
+          listen +
+          "）吗？\n\n此工作台的所有页面都会断开。其他工作台不受影响。会话历史保留，分支不会合并。\n\n如非本人操作，请选“否”。60 秒后自动取消。",
         "confirm",
       )
     )
@@ -286,7 +288,7 @@ async function main() {
           await pause(200);
         if (fs.existsSync(lock) || (await listening(port)))
           throw Error("尚未确认后台退出，请稍后再查看状态。");
-        if (uiStop) popup("Paseo 已停止。可以回到 Codex 查看会话。");
+        if (uiStop) popup("Paseo（" + listen + "）已停止。历史会话已保留。");
       } else if (has("--models")) {
         const output = at("MODELS.local.md");
         const result = await require("./catalog.cjs").updateCatalog(c, output);

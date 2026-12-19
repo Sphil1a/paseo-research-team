@@ -49,3 +49,8 @@ node_modules/
 !/screenshots/gemini-revision.png
 !/screenshots/gemini-verdict.png
 !/screenshots/gemini-dispatch-result.png
+!/screenshots/team-handoff.png
+!/screenshots/team-history.png
+!/screenshots/resume-result.png
+!/screenshots/cross-cli-setup.png
+!/screenshots/cross-cli-review.png

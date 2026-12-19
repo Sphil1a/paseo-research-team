@@ -92,7 +92,9 @@ export function snapshot(rows: State[], id?: string) {
       title:
         x.mode +
         " · " +
-        x.task.slice(0, 34) +
+        x.status +
+        " · " +
+        x.task.replace(/\s+/g, " ").trim().slice(0, 42) +
         " · " +
         new Date(x.created).toLocaleString(),
     })),

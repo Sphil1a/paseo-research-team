@@ -17,6 +17,7 @@ import {
   options,
   vendors,
   newProviders,
+  type Run,
   type Provider,
   type Setup,
   type PickModel,
@@ -74,6 +75,30 @@ function choose(m: Model) {
         : m.levels[0] || "",
   };
 }
+function memberProgress(run: Run, i: number) {
+  if (run.isolated?.[i]) return "已单独停发";
+  if (run.waiting[i]) {
+    const active = run.activity?.[i];
+    const secs = active
+      ? Math.max(0, Math.floor((Date.now() - active.started) / 1000))
+      : 0;
+    return (
+      (active?.label || "待回复") +
+      (secs < 5
+        ? ""
+        : secs < 60
+          ? " · " + secs + " 秒"
+          : " · " + Math.floor(secs / 60) + " 分")
+    );
+  }
+  if (run.status === "已暂停") return "已暂停";
+  if (run.decision?.[i]) return run.decision[i];
+  if (run.posts.some((p) => p.to === names[i] && p.delivery === "待发送"))
+    return "待发送";
+  if (run.posts.some((p) => p.from === names[i]))
+    return i ? "已回报" : run.status === "进行中" ? "等成员回报" : "已回复";
+  return i ? "未派工" : "待派工";
+}
 type Props = PluginWorkspacePanelProps<{
   source?: string;
   shortcut?: string;
@@ -94,6 +119,12 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
   );
   useEffect(() => () => clearTimeout(stopTimer.current), []);
   async function stopWorkspace() {
+    if (run?.status === "进行中" || run?.status === "创建中") {
+      setStopInfo("本组仍在工作，未请求停机。请等任务结束，再停止 Paseo。");
+      clearTimeout(stopTimer.current);
+      stopTimer.current = setTimeout(() => setStopInfo(""), 5000);
+      return;
+    }
     setRequesting(true);
     clearTimeout(stopTimer.current);
     try {
@@ -147,7 +178,8 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const lock = useRef(false),
-    seq = useRef(0);
+    seq = useRef(0),
+    loading = useRef(0);
   const run = fresh ? undefined : data.run;
   const color = { color: c.foreground },
     hint = [s.hint, { color: c.foregroundMuted }],
@@ -177,11 +209,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
           paddingHorizontal: primary ? 16 : 11,
           borderRadius: 9,
           borderWidth: 1,
-          backgroundColor: primary
-            ? "#166654"
-            : active
-              ? c.surface2
-              : c.surface0,
+          backgroundColor: primary || active ? "#166654" : c.surface0,
           borderColor: primary ? "#166654" : active ? "#299b83" : c.border,
           opacity: disabled ? 0.45 : pressed ? 0.7 : 1,
         })}
@@ -190,7 +218,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
           style={{
             fontSize: 13,
             fontWeight: primary || active ? "700" : "500",
-            color: primary ? "white" : c.foreground,
+            color: primary || active ? "white" : c.foreground,
           }}
         >
           {label}
@@ -198,14 +226,23 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
       </Pressable>
     );
   }
-  const load = async (id?: string, source?: string) => {
-    if (lock.current) return;
+  const load = async (id?: string, source?: string, background = false) => {
+    if (lock.current || (background && loading.current)) return;
     const n = ++seq.current;
+    loading.current = n;
     try {
       const res = await rpc({ workspaceId, op: "get", runId: id, source });
-      if (seq.current === n) setData(JSON.parse(res.body));
+      if (seq.current === n) {
+        const next = JSON.parse(res.body) as Snapshot;
+        if (id && next.run?.id !== id)
+          throw Error("未找到所选组队记录，请刷新。");
+        setData(next);
+        return true;
+      }
     } catch (e) {
       if (seq.current === n) setError(String(e));
+    } finally {
+      if (loading.current === n) loading.current = 0;
     }
   };
   async function submit(input: Parameters<typeof rpc>[0]) {
@@ -228,8 +265,6 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
         setTask("");
         setShowList(false);
         void refreshList();
-        if (input.setup.leadId && state.run?.status === "进行中")
-          navigation?.openAgent({ agentId: input.setup.leadId });
       }
     } catch (e) {
       setError(String(e));
@@ -300,7 +335,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
     setNotice("");
     setSlotIndex(0);
     setMembers((old) => old.map((m) => (m.session ? slot(m.provider) : m)));
-    setShowList(!params.source);
+    setShowList(false);
     const draft = drafts.get(params.draft ?? "");
     setTask(draft && params.source === draft.source ? draft.text : "");
     if (params.shortcut)
@@ -315,7 +350,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
   }, [params.source, params.shortcut, params.draft, revision]);
   useEffect(() => {
     if (!run || run.status !== "进行中") return;
-    const timer = setInterval(() => void load(run.id), 2500);
+    const timer = setInterval(() => void load(run.id, undefined, true), 2000);
     return () => clearInterval(timer);
   }, [run?.id, run?.status]);
   const selected = (mode === "Swarm" ? members : members.slice(0, 2)).map(
@@ -333,6 +368,21 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
   }
   function toggle(id: string) {
     setExpanded((old) => (old === id ? "" : id));
+  }
+  function newGroup(reuse: boolean) {
+    if (!run) return;
+    setFresh(true);
+    setLeadId(reuse ? run.ids[0] : "");
+    setMode(run.mode);
+    setMembers([slot("codex"), slot("antigravity"), slot("claude")]);
+    setTask("");
+    setShowList(false);
+    setExpanded("");
+    setMsg("");
+    setTo(0);
+    setSlotIndex(0);
+    setError("");
+    if (reuse) void refreshList();
   }
   function assign(a: Chat, asWorker: boolean) {
     const startNew = !!run;
@@ -388,6 +438,8 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
     setExpanded("");
     setNotice("");
   }
+  const latestPost = run?.posts.at(-1);
+  const recipient = to < 0 ? "全部成员" : names[to];
   if (lead)
     selected[0] = {
       provider: lead.provider,
@@ -413,6 +465,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             保留原上下文和权限。成员只接收分派内容，主管可能在分工中引用旧资料。请确认允许跨服务分享。
           </Text>
           <View style={row}>
+            {btn("更换主管", () => chooseSlot(0), false, busy)}
             {btn("改用新主管", () => setLeadId(""), false, busy)}
           </View>
         </View>
@@ -440,6 +493,17 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             {btn("改用新会话 " + names[i], () =>
               patch(i, { ...slot(m.provider), session: undefined }),
             )}
+            {mode === "Swarm" &&
+              members.length > 2 &&
+              btn(
+                "移除 " + names[i],
+                () => {
+                  setMembers(members.filter((_, j) => i !== j));
+                  setExpanded("");
+                },
+                false,
+                busy,
+              )}
           </View>
         </View>
       );
@@ -478,7 +542,12 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               setMembers(members.filter((_, j) => j !== i));
               setExpanded("");
             })}
-          {i > 0 && btn("为 " + names[i] + " 选已有对话", () => chooseSlot(i))}
+          {btn(
+            i ? "为 " + names[i] + " 选已有对话" : "选已有主管",
+            () => chooseSlot(i),
+            false,
+            busy,
+          )}
         </View>
         <View style={row}>
           {btn(
@@ -562,7 +631,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
   });
   return (
     <ScrollView
-      key={showList ? "directory" : "team"}
+      key={showList ? "directory" : (run?.id ?? "setup")}
       style={{ flex: 1, backgroundColor: c.surface0 }}
       contentContainerStyle={s.body}
     >
@@ -598,21 +667,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
         {!run &&
           showList &&
           btn("新组队", () => setShowList(false), false, busy)}
-        {!!run &&
-          btn(
-            "新组队",
-            () => {
-              setFresh(true);
-              setLeadId("");
-              setMembers([slot("codex"), slot("antigravity"), slot("claude")]);
-              setTask("");
-              setShowList(false);
-              setExpanded("");
-              setError("");
-            },
-            false,
-            busy,
-          )}
+        {!!run && btn("新组队", () => newGroup(false), false, busy)}
         {btn(
           "停止 Paseo",
           () => void stopWorkspace(),
@@ -696,8 +751,8 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             <View key={x.id}>
               {btn(
                 x.title,
-                () => {
-                  void load(x.id);
+                async () => {
+                  if (!(await load(x.id))) return;
                   setFresh(false);
                   setExpanded("");
                   setMsg("");
@@ -721,7 +776,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
           <View style={row}>
             {(["Orchestrator", "Swarm"] as const).map((v) =>
               btn(
-                v,
+                v === "Orchestrator" ? "O · Orchestrator" : "W · Swarm",
                 () => {
                   setMode(v);
                   setExpanded("");
@@ -744,7 +799,12 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             )}
             <Text style={hint}>
               {newProviders
-                .map((p) => vendors[p] + " " + (models[p]?.length ?? "…"))
+                .map(
+                  (p) =>
+                    vendors[p] +
+                    " " +
+                    (errors[p] ? "不可用" : (models[p]?.length ?? "读取中")),
+                )
                 .join("  ·  ")}
             </Text>
           </View>
@@ -840,9 +900,12 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
         <>
           <View style={row}>
             <Text style={[s.tag, color]}>
-              {run.mode} · {run.status} · {run.used}/{run.limit}
+              {run.mode} · {run.status} · 已发送 {run.used}/{run.limit} 次
             </Text>
             {btn("刷新", () => void load(run.id), false, busy)}
+            {run.ids[0] &&
+              !["创建中", "进行中"].includes(run.status) &&
+              btn("沿用主管新组队", () => newGroup(true), false, busy)}
             {run.status === "创建中" &&
               btn(
                 "结束未完成的组队",
@@ -864,11 +927,9 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
                 busy,
               )}
           </View>
-          {run.status === "进行中" && (
-            <Text style={hint}>
-              成员回复会单独交给主管。主管忙时先排队。仅停止一人的转交不会中断其原会话。
-            </Text>
-          )}
+          <Text selectable numberOfLines={2} style={hint}>
+            任务 · {run.task}
+          </Text>
           <View style={box}>
             {run.members.map((m, i) => (
               <View key={i} style={row}>
@@ -881,13 +942,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
                 <Text selectable style={[color, { fontSize: 13, flex: 1 }]}>
                   {vendors[m.provider]} · {m.model} {m.effort} {m.role}
                 </Text>
-                <Text style={hint}>
-                  {run.isolated?.[i]
-                    ? "已单独停发"
-                    : run.waiting[i]
-                      ? run.activity?.[i]?.label || "待回复"
-                      : run.decision?.[i] || ""}
-                </Text>
+                <Text style={hint}>{memberProgress(run, i)}</Text>
                 {run.waiting[i] &&
                   run.activity?.[i] &&
                   btn(
@@ -922,6 +977,29 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               </View>
             ))}
           </View>
+          {latestPost && (
+            <View style={{ gap: 5 }}>
+              <View style={row}>
+                <Text style={[s.tag, { color: c.foregroundMuted, flex: 1 }]}>
+                  最新 · {latestPost.from} → {latestPost.to} ·{" "}
+                  {new Date(latestPost.at).toLocaleTimeString()}
+                </Text>
+                {latestPost.text.length > 90 &&
+                  btn(
+                    expanded === "latestPost" ? "收起" : "展开全文",
+                    () => toggle("latestPost"),
+                    expanded === "latestPost",
+                  )}
+              </View>
+              <Text
+                selectable
+                numberOfLines={expanded === "latestPost" ? undefined : 4}
+                style={[color, { fontSize: 14, lineHeight: 21 }]}
+              >
+                {latestPost.text}
+              </Text>
+            </View>
+          )}
           {Object.entries(run.isolated ?? {}).map(([idx, why]) => (
             <Text style={hint} key={idx}>
               {names[Number(idx)]} · {why}
@@ -949,15 +1027,23 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               style={[...field, { minHeight: 56 }]}
               placeholderTextColor={c.foregroundMuted}
               maxLength={12000}
-              placeholder="补充要求，忙碌时排队，不打断当前工作"
+              placeholder={
+                to === 0
+                  ? "给主管追加要求或调整方向"
+                  : to === -1
+                    ? "发给所有未停发的执行者"
+                    : "给原 " +
+                      recipient +
+                      " 补充要求或安排返工，结果会自动交给主管"
+              }
             />
             <View style={row}>
               {btn(
                 busy
                   ? "发送中…"
                   : run.status === "已暂停" || run.isolated?.[to]
-                    ? "恢复并发送"
-                    : "发送",
+                    ? "恢复并发给 " + recipient
+                    : "发给 " + recipient,
                 () =>
                   void submit({
                     op: "send",
@@ -976,7 +1062,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
               <Text style={hint}>
                 {run.used >= run.limit
                   ? "已达发送上限，可新组队。"
-                  : "暂停只停止后续转发。审批或中断请打开原会话。"}
+                  : "忙时自动排队。点选原成员可直接安排返工。"}
               </Text>
             </View>
           </View>
@@ -984,7 +1070,7 @@ function Team({ workspaceId, theme, navigation, params, revision }: Props) {
             key={run.id}
             run={run}
             theme={theme}
-            refresh={() => void load(run.id)}
+            refresh={() => void load(run.id, undefined, true)}
           />
           <Text style={[s.tag, color]}>协作记录 · 最新在前</Text>
           {run.posts
